@@ -84,13 +84,11 @@ jobs:
     permissions: {}
 
     steps:
-      - name: Check release target and OIDC configuration
+      - name: Check release target configuration
         env:
           AZDO_ORGANIZATION_URL: ${{ vars.AZDO_ORGANIZATION_URL }}
           AZDO_PROJECT: ${{ vars.AZDO_PROJECT }}
           AZDO_TEST_PIPELINE_NAME: ${{ vars.AZDO_TEST_PIPELINE_NAME }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -101,12 +99,10 @@ jobs:
           $missing = @(
             'AZDO_ORGANIZATION_URL',
             'AZDO_PROJECT',
-            'AZDO_TEST_PIPELINE_NAME',
-            'AZURE_CLIENT_ID',
-            'AZURE_TENANT_ID'
+            'AZDO_TEST_PIPELINE_NAME'
           ) | Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
           if ($missing.Count -gt 0) {
-            throw "Configure the required repository variables/secrets: $($missing -join ', ')."
+            throw "Configure the required repository variables: $($missing -join ', ')."
           }
           if (-not $env:AZDO_ORGANIZATION_URL.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) {
             throw 'AZDO_ORGANIZATION_URL must use HTTPS.'
@@ -118,9 +114,9 @@ jobs:
     needs: validate-release-configuration
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      attestations: write
-      id-token: write
+      contents: read # Check out the release source.
+      attestations: write # Publish provenance for the release artifacts.
+      id-token: write # Authenticate artifact attestations.
     outputs:
       version: ${{ steps.version.outputs.version }}
       vsix-file-name: ${{ steps.normalize.outputs.vsix-file-name }}
@@ -232,11 +228,23 @@ jobs:
       name: marketplace
       url: https://marketplace.visualstudio.com/items?itemName=${{ env.PUBLISHER_ID }}.${{ env.EXTENSION_ID }}-pre
     permissions:
-      contents: read
-      id-token: write
-      attestations: write
+      contents: read # Read the downloaded artifact's provenance.
+      id-token: write # Authenticate to Azure and sign preview provenance.
+      attestations: write # Publish provenance for the preview package.
 
     steps:
+      - name: Check OIDC configuration
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        shell: pwsh
+        run: |
+          $missing = @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID') |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing.Count -gt 0) {
+            throw "Configure the required repository secrets: $($missing -join ', ')."
+          }
+
       - name: Harden the runner (Audit outbound calls)
         uses: step-security/harden-runner@v2.23.0
         with:
@@ -373,8 +381,7 @@ jobs:
       name: marketplace
       url: ${{ steps.run-azdo-pipeline.outputs.pipeline_run_url }}
     permissions:
-      contents: read
-      id-token: write
+      id-token: write # Authenticate to Azure for the test pipeline.
 
     steps:
       - name: Harden the runner (Audit outbound calls)
@@ -527,8 +534,8 @@ jobs:
     needs: [prepare-release, validate-release-configuration, preview-release, test-azure-pipelines]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      attestations: read
+      contents: write # Create or resume the draft release and its assets.
+      attestations: read # Verify the release artifacts' provenance.
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -613,9 +620,9 @@ jobs:
       name: marketplace
       url: https://marketplace.visualstudio.com/items?itemName=${{ env.PUBLISHER_ID }}.${{ env.EXTENSION_ID }}
     permissions:
-      contents: read
-      attestations: read
-      id-token: write
+      contents: read # Read the release artifact's provenance.
+      attestations: read # Verify the release artifact's provenance.
+      id-token: write # Authenticate to Azure for Marketplace publication.
 
     steps:
       - name: Harden the runner (Audit outbound calls)
@@ -728,7 +735,7 @@ jobs:
     needs: [prepare-release, create-release, publish-production]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # Publish the verified draft release.
 
     steps:
       - name: Publish verified draft release
